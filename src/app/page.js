@@ -1,66 +1,136 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+async function callWatchlistApi() {
+  let page = 1;
+  let result = [];
 
-export default function Home() {
+  while (true) {
+    const url = `https://api.themoviedb.org/3/account/${process.env.ACCOUNT_ID}/watchlist/movies?language=en-US&page=${page}&sort_by=created_at.asc`;
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          "accept": "application/json",
+          "Authorization": `Bearer ${process.env.TMDB_API_KEY}`
+        }
+      });
+      if (!response.ok) {
+        throw new Error(`Response status: ${response.status}`);
+      }
+      const res = await response.json();
+      result = result.concat(res.results);
+      if (res.total_pages === page) {
+        return result;
+      } else {
+        page++;
+      }
+    } catch (error) {
+      console.error(error.message);
+    }
+  }
+}
+
+async function callApi(url) {
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "accept": "application/json",
+        "Authorization": `Bearer ${process.env.TMDB_API_KEY}`
+      }
+    });
+    if (!response.ok) {
+      throw new Error(`Response status: ${response.status}`);
+    }
+    const result = await response.json();
+    return result;
+  } catch (error) {
+    console.error(error.message);
+  }
+}
+
+async function getData() {
+  const watchlist = await callWatchlistApi();
+
+  const movielist = watchlist.map((x) => {
+    return {
+      id: x.id, 
+      title: x.title
+    };
+  })
+
+  for (let i = 0; i < movielist.length; i++) {
+    const watchProviders = await callApi(`https://api.themoviedb.org/3/movie/${movielist[i].id}/watch/providers`);
+    movielist[i].streaming = watchProviders.results.US;
+
+    if (movielist[i].streaming.flatrate) {
+      movielist[i].streaming.flatrate = [
+        ...new Set(
+          movielist[i].streaming.flatrate.map((x) => {
+            if (x.provider_name === "Hulu" || x.provider_name === "HBO Max") {
+              return x.provider_name
+            } else if (x.provider_name === "Netflix" || x.provider_name === "Netflix Standard with Ads") {
+              return "Netflix"
+            } else if (x.provider_name === "Paramount Plus Essential") {
+              return "Paramount+"
+            } else if (x.provider_name.includes("Amazon Prime")) {
+              return "Amazon Prime"
+            } else if (x.provider_name === "Peacock Premium") {
+              return "Peacock"
+            }
+          }).filter(Boolean)
+        )
+      ].join(", ");
+    }
+    if (movielist[i].streaming.free) {
+      movielist[i].streaming.free = movielist[i].streaming.free.map((x) => {
+        if (x.provider_name !== "Fawesome" && x.provider_name !== "Plex Channel") {
+          return x.provider_name
+        }
+      }).filter(Boolean).join(", ");
+    }
+    if (movielist[i].streaming.ads) {
+      movielist[i].streaming.ads = movielist[i].streaming.ads.map((x) => x.provider_name).join(", ");
+    }
+  }
+
+  for (let i = 0; i < movielist.length; i++) {
+    const details = await callApi(`https://api.themoviedb.org/3/movie/${movielist[i].id}?language=en-US`)
+    const runtime = details.runtime;
+
+    const hours = Math.floor(runtime / 60);
+    const minutes = runtime % 60;
+    movielist[i].runtime = `${hours}h ${minutes}m`;
+  }
+
+  return movielist;
+}
+
+export default async function Home() {
+  const list = await getData();
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.js file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Movie</th>
+          <th>Streaming</th>
+          <th>Ads</th>
+          <th>Free</th>
+          <th>Runtime</th>
+        </tr>
+      </thead>
+      <tbody>
+        {list.map((x) => {
+          return (
+            <tr key={x.id}>
+              <td>{x.title}</td>
+              <td>{x.streaming.flatrate}</td>
+              <td>{x.streaming.ads}</td>
+              <td>{x.streaming.free}</td>
+              <td>{x.runtime}</td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
   );
 }
